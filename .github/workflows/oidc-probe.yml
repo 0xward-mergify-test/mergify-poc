@@ -1,0 +1,125 @@
+name: oidc-probe
+
+# PoC MGY1-04 (own test repo 0xward-mergify-test/mergify-poc).
+# Job ini HANYA mencetak kode status HTTP + boolean paused — token
+# TIDAK PERNAH dicetak ke log (repo publik).
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe OIDC grant (TC-01..TC-05)
+        run: |
+          set -u
+          MG_API="https://api.mergify.com/v1"
+          OWNER="0xward-mergify-test"
+          REPO_R="mergify-poc"
+          REPO_S="mergify-poc-s"
+
+          mint() {
+            # $1 = audience (URL-encoded oleh python)
+            local aud="$1"
+            local url
+            url=$(python3 -c "import urllib.parse,os; print(os.environ['ACTIONS_ID_TOKEN_REQUEST_URL'] + '&audience=' + urllib.parse.quote('$aud', safe=''))")
+            curl -s -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$url" | python3 -c "import sys,json; print(json.load(sys.stdin).get('value',''))"
+          }
+
+          jwt_exp() {
+            # $1 = JWT -> epoch exp (0 bila gagal decode)
+            python3 -c "import sys,json,base64; p='$1'.split('.')[1]; p += '=' * (-len(p) % 4); print(json.loads(base64.urlsafe_b64decode(p)).get('exp',0))"
+          }
+
+          exchange() {
+            # $1 = JWT -> mencetak "STATUS <code> | <ringkasan>"; token ke stdout? TIDAK.
+            # Mengembalikan token via file $2 (mode 600) bila sukses.
+            local jwt="$1" outfile="$2"
+            local resp code body
+            resp=$(curl -s -w "\n%{http_code}" -X POST "$MG_API/ci/oidc/exchange" -H "Content-Type: application/json" -d "{\"id_token\": \"$jwt\"}")
+            code=$(echo "$resp" | tail -n1)
+            body=$(echo "$resp" | sed '$d')
+            if [ "$code" = "200" ]; then
+              echo "$body" | python3 -c "import sys,json; d=json.load(sys.stdin); open('$outfile','w').write(d.get('token','')); print('expires_in:', d.get('expires_in'))"
+            else
+              echo "$body" | head -c 200; echo
+            fi
+            echo "STATUS $code"
+          }
+
+          get_pause() {
+            # $1 = token, $2 = repo -> mencetak "STATUS <code> paused=<bool>"
+            local resp code body paused
+            resp=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer $1" "$MG_API/repos/$OWNER/$2/merge-queue/pause")
+            code=$(echo "$resp" | tail -n1)
+            body=$(echo "$resp" | sed '$d')
+            paused=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin).get('paused'))" 2>/dev/null || echo "?")
+            echo "STATUS $code paused=$paused"
+          }
+
+          put_pause() {
+            # $1 = token, $2 = repo, $3 = reason -> mencetak status + paused
+            local resp code body paused
+            resp=$(curl -s -w "\n%{http_code}" -X PUT -H "Authorization: Bearer $1" -H "Content-Type: application/json" -d "{\"reason\": \"$3\"}" "$MG_API/repos/$OWNER/$2/merge-queue/pause")
+            code=$(echo "$resp" | tail -n1)
+            body=$(echo "$resp" | sed '$d')
+            paused=$(echo "$body" | python3 -c "import sys,json; print(json.load(sys.stdin).get('paused'))" 2>/dev/null || echo "?")
+            echo "STATUS $code paused=$paused"
+            echo "$body" | head -c 200; echo
+          }
+
+          del_pause() {
+            # $1 = token, $2 = repo -> unpause, mencetak status
+            local code
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -H "Authorization: Bearer $1" "$MG_API/repos/$OWNER/$2/merge-queue/pause")
+            echo "STATUS $code"
+          }
+
+          echo "=== Mint token A (aud benar), token B (aud benar, untuk expiry), token W (aud salah) ==="
+          JWT_A=$(mint "https://api.mergify.com")
+          JWT_B=$(mint "https://api.mergify.com")
+          JWT_W=$(mint "https://wrong-audience.example.com")
+          echo "mintA len=${#JWT_A} mintB len=${#JWT_B} mintW len=${#JWT_W}"
+
+          echo "=== TC-01 exchange token A (baseline) ==="
+          exchange "$JWT_A" /tmp/mg_token.txt
+
+          MG_TOKEN=$(cat /tmp/mg_token.txt)
+          echo "mg_token len=${#MG_TOKEN}"
+
+          echo "=== TC-04 baseline pause repo R ==="
+          get_pause "$MG_TOKEN" "$REPO_R"
+          echo "=== TC-04 PUT pause repo R (grant CI Reporting only) ==="
+          put_pause "$MG_TOKEN" "$REPO_R" "PoC MGY1-04 TC-04 (own test repo)"
+          echo "=== TC-04 cek pause repo R sesudah ==="
+          get_pause "$MG_TOKEN" "$REPO_R"
+          echo "=== TC-04 kembalikan unpaused ==="
+          del_pause "$MG_TOKEN" "$REPO_R"
+          get_pause "$MG_TOKEN" "$REPO_R"
+
+          echo "=== TC-05 baseline pause repo S ==="
+          get_pause "$MG_TOKEN" "$REPO_S"
+          echo "=== TC-05 PUT pause repo S (token repo R) ==="
+          put_pause "$MG_TOKEN" "$REPO_S" "PoC MGY1-04 TC-05 (repo S, token repo R)"
+          echo "=== TC-05 cek pause repo S sesudah ==="
+          get_pause "$MG_TOKEN" "$REPO_S"
+          echo "=== TC-05 kembalikan unpaused bila sempat paused ==="
+          del_pause "$MG_TOKEN" "$REPO_S"
+
+          echo "=== TC-03 exchange token audience salah ==="
+          exchange "$JWT_W" /tmp/mg_token_w.txt
+
+          echo "=== TC-02 tunggu token B kedaluwarsa ==="
+          EXP_B=$(jwt_exp "$JWT_B")
+          NOW=$(date +%s)
+          WAIT=$((EXP_B - NOW + 10))
+          echo "exp_B=$EXP_B now=$NOW wait=${WAIT}s"
+          if [ "$WAIT" -gt 0 ]; then sleep "$WAIT"; fi
+          echo "=== TC-02 exchange token B kedaluwarsa ==="
+          exchange "$JWT_B" /tmp/mg_token_b.txt
+
+          echo "=== SELESAI ==="
