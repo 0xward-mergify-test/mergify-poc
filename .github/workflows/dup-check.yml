@@ -8,9 +8,9 @@ jobs:
     name: dup-check
     runs-on: ubuntu-latest
     steps:
-      - run: sleep 75; echo "dup-check fail"; exit 1
+      - run: sleep 15; echo "dup-check fail"; exit 1
   passer:
     name: dup-check
     runs-on: ubuntu-latest
     steps:
-      - run: sleep 15; echo "dup-check pass"; exit 0
+      - run: sleep 75; echo "dup-check pass"; exit 0
