@@ -1,3 +1,4 @@
+# RETEST-R2 varian B: passer selesai dulu (15 dtk), failer 75 dtk
 name: dup-check
 
 on:
