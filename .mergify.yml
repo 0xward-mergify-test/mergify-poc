@@ -1,8 +1,8 @@
-pull_request_rules:
-  - name: default queue
-    conditions:
+queue_rules:
+  - name: default
+    queue_conditions:
       - "#check-failure=0"
       - "#check-success>=2"
-    actions:
-      queue:
-        name: default
+    merge_conditions:
+      - "#check-failure=0"
+      - "#check-success>=2"
