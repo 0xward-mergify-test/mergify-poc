@@ -1,0 +1,14 @@
+pull_request_rules:
+  - name: default queue
+    conditions:
+      - "#approved-reviews-by>=1"
+    actions:
+      queue:
+        name: default
+
+
+
+
+
+
+
