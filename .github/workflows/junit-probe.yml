@@ -1,0 +1,25 @@
+name: junit-probe
+
+# PoC MGY3-06 TC-05 (lanjutan): catat satu test run gagal di CI Insights
+# lewat reporter pytest-mergify (alur native, tanpa Buildkite).
+# Reporter menukar ID token job sendiri (tanpa MERGIFY_TOKEN).
+# TIDAK ADA kredensial di file ini. Log diverifikasi 0 JWT setelah jalan.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest + pytest-mergify
+        run: python -m pip install -q pytest pytest-mergify
+      - name: Run tests (1 pass + 1 fail)
+        run: python -m pytest tests/test_poc.py -v || echo "PYTEST_EXIT=$?"
