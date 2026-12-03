@@ -1,0 +1,27 @@
+name: junit-probe-r3
+
+# PoC MGY3-06 ronde 3: setara junit-probe, TAPI exit code pytest TIDAK
+# ditutupi — job gagal bila ada test gagal, supaya hasil test tercermin
+# di check run dan dievaluasi kondisi merge (#check-failure).
+# Dipakai untuk observasi efek karantina pada evaluasi merge.
+# Reporter menukar ID token job sendiri (tanpa MERGIFY_TOKEN).
+# TIDAK ADA kredensial di file ini.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest + pytest-mergify
+        run: python -m pip install -q pytest pytest-mergify
+      - name: Run tests (1 pass + 1 fail)
+        run: python -m pytest tests/test_poc.py -v
